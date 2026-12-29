@@ -94,7 +94,7 @@ object Telegram {
         request(json("loadChats","chat_list" to list,"limit" to 100)) {
             if(it.type()!="error") refresh()
         }
-        request(json("getChats","chat_list" to list,"limit" to 1000")) { r ->
+        request(json("getChats","chat_list" to list,"limit" to 1000)) { r ->
             val ids=r.optJSONArray("chat_ids") ?: return@request
             for(i in 0 until ids.length()) request(json("getChat","chat_id" to ids.getLong(i))) { cacheChat(it) }
         }
