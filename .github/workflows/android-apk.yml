@@ -8,7 +8,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 120
+    env:
+      TDLIB_COMMIT: 61f2c63ee8aa0020f00d1d937b3eefb47a466767
+      NDK_VERSION: 28.2.13676358
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,10 +22,46 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build APK
-        run: gradle --no-daemon assembleDebug
+      - name: Fetch pinned official TDLib
+        run: |
+          git init .tdlib
+          git -C .tdlib remote add origin https://github.com/tdlib/td.git
+          git -C .tdlib fetch --depth 1 origin "$TDLIB_COMMIT"
+          git -C .tdlib checkout --detach FETCH_HEAD
+          test "$(git -C .tdlib rev-parse HEAD)" = "$TDLIB_COMMIT"
+          mkdir -p app/src/main/java/org/drinkless/tdlib
+          cp .tdlib/example/java/org/drinkless/tdlib/JsonClient.java app/src/main/java/org/drinkless/tdlib/
+          mkdir -p app/src/main/assets
+          cp .tdlib/LICENSE_1_0.txt app/src/main/assets/TDLib-LICENSE.txt
+      - name: Test Kotlin application
+        run: gradle --no-daemon testDebugUnitTest
+      - uses: actions/cache@v4
+        id: tdlib-cache
+        with:
+          path: app/src/main/jniLibs
+          key: tdlib-jsonjava-arm64-61f2c63-ndk28.2-openssl3.5.4-v1
+      - name: Build TDLib ARM64
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gperf php perl libssl-dev zlib1g-dev ninja-build
+          sdkmanager "platforms;android-35" "cmake;3.22.1" "ndk;$NDK_VERSION"
+          cd .tdlib/example/android
+          # Only modern ARM64 Android phones are targeted by this APK.
+          sed -i 's/for ABI in arm64-v8a armeabi-v7a x86_64 x86 ; do/for ABI in arm64-v8a ; do/' build-openssl.sh
+          bash build-openssl.sh "$ANDROID_HOME" "$NDK_VERSION" third-party/openssl openssl-3.5.4
+          bash build-tdlib.sh "$ANDROID_HOME" "$NDK_VERSION" third-party/openssl c++_static JSONJava 26 arm64-v8a
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          cp tdlib/libs/arm64-v8a/libtdjsonjava.so "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+      - name: Assemble APK with native TDLib
+        run: |
+          test -s app/src/main/jniLibs/arm64-v8a/libtdjsonjava.so
+          gradle --no-daemon assembleDebug
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libtdjsonjava.so'
+          cp app/build/outputs/apk/debug/app-debug.apk TelegramAutoReply.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: TelegramAutoReply-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: TelegramAutoReply-Android15
+          path: TelegramAutoReply.apk
           if-no-files-found: error
+
