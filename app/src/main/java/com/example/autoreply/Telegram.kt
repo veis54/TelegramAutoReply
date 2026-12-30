@@ -21,6 +21,7 @@ object Telegram {
     private val groups = ConcurrentHashMap<Long,String>()
     private val users = ConcurrentHashMap<Long,String>()
     private val pending = ConcurrentHashMap<Pair<Long,Long>,Long>()
+    @Volatile var diagnostic = "Ожидание сообщения в выбранной группе"; private set
     private var startedAt = 0L
     fun json(type:String,vararg fields:Pair<String,Any?>):JSONObject = JSONObject().put("@type",type).apply {
         fields.forEach { (k,v) -> put(k,v ?: JSONObject.NULL) }
@@ -76,7 +77,7 @@ object Telegram {
                 "database_encryption_key" to store.databaseKey(),
                 "use_file_database" to true,"use_chat_info_database" to true,"use_message_database" to true,
                 "use_secret_chats" to false,"use_test_dc" to false,"api_id" to id,"api_hash" to hash,
-                "system_language_code" to "ru","device_model" to Build.MODEL,"system_version" to Build.VERSION.RELEASE,"application_version" to "0.2.0"))
+                "system_language_code" to "ru","device_model" to Build.MODEL,"system_version" to Build.VERSION.RELEASE,"application_version" to "0.3.0"))
         } catch(_:Exception) { error="Не удалось открыть защищённые данные" }
     }
     fun login(input:String) {
@@ -166,13 +167,17 @@ object Telegram {
         val sender=m.optJSONObject("sender_id") ?: return
         if(sender.type()!="messageSenderUser") return
         val chat=m.optLong("chat_id")
-        if(!groups.containsKey(chat)) return
+        val rules=store.rules().filter { it.chat==chat }
+        if(rules.isEmpty()) return
         val user=sender.optLong("user_id")
         val content=m.optJSONObject("content") ?: return
-        if(content.type()!="messageText") return
-        val body=content.optJSONObject("text")?.optString("text") ?: return
-        val rule=store.rules().firstOrNull { it.chat==chat && user in it.users && MessageMatcher.matchesPrefix(body,it.prefix) } ?: return
-        val found=MessageMatcher.firstDate(body) ?: return
+        if(rules.none { user in it.users }) { diagnostic="Пропуск — другой автор"; return }
+        val body=(if(content.type()=="messageText") content.optJSONObject("text") else content.optJSONObject("caption"))?.optString("text") ?: return
+        val rule=rules.firstOrNull { user in it.users && MessageMatcher.matchesPrefix(body,it.prefix) }
+        if(rule==null) { diagnostic="Пропуск — триггер не найден"; return }
+        val found=MessageMatcher.firstDate(body)
+        if(found==null) { diagnostic="Триггер найден, но нет корректной даты"; return }
+        diagnostic="Триггер найден — дата $found"
         val reply=MessageMatcher.renderReply(rule.template,found)
         if(reply.isBlank() || reply.length>4096) return
         val original=m.optLong("id")

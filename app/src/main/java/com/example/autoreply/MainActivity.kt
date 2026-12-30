@@ -68,7 +68,7 @@ class MainActivity : Activity() {
             if(Telegram.auth!="authorizationStateReady") toast("Сначала подключите Telegram") else chooseGroup()
         }
         button(layout,"История отправки") {
-            AlertDialog.Builder(this).setTitle("Последние 50 событий").setMessage(store.history().joinToString("\n").ifBlank { "Пока нет отправок" }).setPositiveButton("Закрыть",null).show()
+            AlertDialog.Builder(this).setTitle("Последние 50 событий").setMessage((listOf(Telegram.diagnostic)+store.history()).joinToString("\n").ifBlank { "Пока нет отправок" }).setPositiveButton("Закрыть",null).show()
         }
         setContentView(scroll)
     }
@@ -133,6 +133,10 @@ class MainActivity : Activity() {
         if(rules.isEmpty()) rulesPanel.addView(label("Нет правил."))
         rules.forEachIndexed { index,r ->
             rulesPanel.addView(label(r.chatName+"\n"+r.userNames+"\nНачало: "+r.prefix+"\nОтвет: "+r.template))
+            if(!r.prefix.equals(MessageMatcher.KGT,true)) button(rulesPanel,"Сменить триггер на «На КГТ необходимо»") {
+                if(store.saveRules(rules.mapIndexed { i,v -> if(i==index) v.copy(prefix=MessageMatcher.KGT) else v })) renderRules()
+                else toast("Не удалось сохранить правило")
+            }
             button(rulesPanel,"Удалить правило "+(index+1)) {
                 AlertDialog.Builder(this).setMessage("Удалить это правило?").setNegativeButton("Отмена",null).setPositiveButton("Удалить") { _,_ ->
                     store.saveRules(store.rules().filterIndexed { i,_ -> i!=index }); renderRules()
@@ -174,14 +178,15 @@ class MainActivity : Activity() {
     }
     private fun ruleEditor(group:Telegram.Choice,selected:Map<Long,String>) {
         val box=column().apply { setPadding(dp(20),0,dp(20),0) }
-        val prefix=field(box,"Начало сообщения")
+        val prefix=field(box,"Начало сообщения").apply { setText(MessageMatcher.KGT) }
         val reply=field(box,"Ответ с {date}",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
-        box.addView(label("Первая корректная дата будет подставлена вместо {date} в формате ДД.ММ.ГГГГ."))
+        box.addView(label("«На КГТ необходимо» ищется в любом месте текста. Другие фразы — с начала. Вместо {date} подставится первая дата. Без даты ответ не отправляется."))
         val dialog=AlertDialog.Builder(this).setTitle("Новое правило").setView(box).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val p=prefix.text.toString().trim(); val r=reply.text.toString().trim()
-                if(p.isBlank() || !r.contains("{date}") || r.length>3900) { toast("Введите начало и ответ с {date}"); return@setOnClickListener }
+                val p=prefix.text.toString().trim(); val r=MessageMatcher.renderReply(reply.text.toString().trim(),"{date}")
+                if(p.isBlank()) { prefix.error="Введите триггер"; return@setOnClickListener }
+                if(!r.contains("{date}") || r.length>3900) { reply.error="Укажите {date} в ответе до 3900 символов"; return@setOnClickListener }
                 if(store.saveRules(store.rules()+Rule(group.id,group.name,selected.keys.toSet(),selected.values.joinToString(", "),p,r))) { renderRules(); dialog.dismiss() }
                 else toast("Не удалось сохранить правило")
             }
